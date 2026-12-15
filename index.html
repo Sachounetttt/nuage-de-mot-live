@@ -722,6 +722,7 @@
     const PALETTE = ["#D65A47", "#6E2623", "#6A8D73", "#D98A2B", "#4A6B82", "#B54434", "#3E6B52"];
     let allEntries = [];
     let pollTimer = null;
+    let isMutating = false;
 
     const wordInputs = [
       document.getElementById("word1"),
@@ -820,13 +821,18 @@
     }
 
     async function loadCloud() {
+      if (isMutating) return;
       try {
-        const res = await fetch("/api/words");
+        const res = await fetch(`/api/words?t=${Date.now()}`);
         if (!res.ok) throw new Error("API indisponible");
         const data = await res.json();
-        allEntries = data.entries || [];
+        if (!isMutating) {
+          allEntries = data.entries || [];
+        }
       } catch (_) {
-        allEntries = JSON.parse(localStorage.getItem(STORAGE_FALLBACK_KEY) || "[]");
+        if (!isMutating) {
+          allEntries = JSON.parse(localStorage.getItem(STORAGE_FALLBACK_KEY) || "[]");
+        }
       }
       renderAll();
     }
@@ -917,7 +923,8 @@
     }
 
     async function deleteWord(wordKey, all = false) {
-      // Mise à jour immédiate côté interface
+      isMutating = true;
+
       if (all) {
         allEntries = [];
       } else {
@@ -934,19 +941,29 @@
       renderAll();
 
       try {
-        await fetch("/api/words", {
-          method: "DELETE",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(all ? { all: true } : { wordKey })
-        });
+        const query = all ? "all=1" : `wordKey=${encodeURIComponent(wordKey)}`;
+        const res = await fetch(`/api/words?${query}`, { method: "DELETE" });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          alert("Erreur lors de la suppression : " + (err.error || res.status));
+        }
       } catch (_) {
         localStorage.setItem(STORAGE_FALLBACK_KEY, JSON.stringify(allEntries));
+      } finally {
+        // Laisse 1,5 s à Vercel Blob pour propager la suppression avant de réactiver l'auto-refresh
+        setTimeout(() => {
+          isMutating = false;
+        }, 1500);
       }
     }
 
     document.getElementById("btnClearAllWords").addEventListener("click", async () => {
       if (!confirm("Supprimer définitivement tous les mots du nuage ?")) return;
+      const clearBtn = document.getElementById("btnClearAllWords");
+      clearBtn.disabled = true;
+      clearBtn.textContent = "Suppression...";
       await deleteWord(null, true);
+      clearBtn.textContent = "Tout supprimer";
     });
 
     function escapeHtml(str) {
